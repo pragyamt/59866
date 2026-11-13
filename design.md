@@ -3,15 +3,15 @@
 **Author:** Pragyam Tiwari
 **Course:** CSC 59866  
 **Selected project and option:** Reproducible distributed systems lab platform 
-**Current assignment:** 1  
-**Submission deadline:** Nov 6<br>
-**Presentation:** Nov 9<br>
-**Last updated:** Nov 6   
+**Current assignment:** 2  
+**Submission deadline:** Nov 13<br>
+**Presentation:** Nov 16<br>
+**Last updated:** Nov 13  
 **Document status:** Proposed
 
 ## Progress note
 
-This is the first draft. I wrote Section 1 and a source table, and drew a workflow figure. I researched how a distributed systems lab behaves on student laptops and found that setup differences (start order, timing of the failure, leftover data) can change results, so students cannot tell their own mistakes from environment quirks. I decided the project should not be one hard-coded lab. It will be a small runner that reads a YAML lab file, so an instructor can describe a new lab and failure without changing code. The first lab is a three-node database with a ten-second network cut. The main open issue is which setup details must be controlled for comparable results. Next I will list requirements for Assignment 2. Sections 2-11 are marked as work to come.
+Assignment 2 adds the requirements (Section 2) and a draft comparison of five approaches (Section 3), and responds to Tanvir Islam's feedback: the evidence did not show that setup differences change results, "comparable results" was undefined, the cut mechanism was unnamed, and the scope was too large. I ran the lab 12 times ([results](evidence/experiment/results.csv)). With a controlled start the final state always agreed, but catch-up time ranged from 1.1 s to 6.1 s when only the cut moment changed, and starting replicas before the primary left no replica running. I defined comparable results as proposed targets, chose `docker network disconnect` as the cut, and marked the minimum scope and required YAML fields. Open: data from real students, and Windows/Linux checks.
 
 ## Contents
 
@@ -42,31 +42,48 @@ This is the first draft. I wrote Section 1 and a source table, and drew a workfl
 
 **Current workflow:** (1) Student starts each service by hand or with a shared Docker Compose file. (2) Student waits and guesses when the services are ready. (3) Student types a command to cut the network link at whatever moment they choose. (4) Student reads logs and decides what happened. (5) Student removes containers; old data may remain for the next run. Difficulty occurs at steps 2, 3 and 5: readiness is guessed, failure timing depends on typing, and leftovers carry over.
 
-**Evidence:** *Sources (see Section 12).* Labtainers (Irvine et al., 2017) names different operating environments and infrastructure needs as obstacles to sharing lab exercises and recommends Docker for a consistent environment. Docker documentation says Compose waits only until a container is running, not ready, unless a health check is added, and that `docker compose down` keeps named volumes unless `-v` is used. The NSF CyberTraining program funds training materials for advanced computing. *My own observation:* a two-service Compose test where the second service started before the first was ready, matching the documentation. *Assumptions (not yet checked):* students use their own laptops with Docker; instructors want one expected result per exercise; timing of the cut changes what students see.
+**Evidence:** *Sources (Section 12).* Labtainers (Irvine et al., 2017) is about cybersecurity labs, so it only supports the general point that environment differences make lab exercises hard to share. Docker documentation says Compose waits only until a container is running, not ready, unless a health check is added, and that `docker compose down` keeps named volumes unless `-v` is used. The NSF CyberTraining page shows only that funding exists for training materials. None of these shows that students see different outcomes from a network cut, so I tested that directly.
 
-**Six-week contribution:** A small runner program driven by a YAML lab file. The YAML file describes a lab: its services, health checks, the failure to inject (for example, cut a link between two services for N seconds starting at a named moment), what to measure, and what to clean up. The runner reads the file, starts the services, waits until each is healthy, injects the failure on schedule, saves results to a file, and cleans up. I will demonstrate it on one lab, a three-node key-value database with a ten-second primary-to-replica network cut, measuring values saved during the cut, values the replica missed, catch-up time, and whether all nodes finally agreed. A sketch of the lab file (illustrative; the real format is decided in later assignments):
+*My experiment (revised for Assignment 2).* I wrote a small three-node replicated log ([node.py](evidence/experiment/node.py)) and ran it 12 times with [run_trials.py](evidence/experiment/run_trials.py) on one machine (macOS, Docker Desktop 29.2.1). Each run wrote about 5 values per second for 20 s and cut the primary-to-replica1 link for 10 s. Raw rows: [results.csv](evidence/experiment/results.csv).
+
+| Condition (4 runs each) | Cut start | Final agreement | Catch-up time after reconnect | Missing on replica1 at end of cut |
+|---|---|---|---|---|
+| Primary ready first, cut at the scheduled moment | 4 s | 4 of 4 | 5.8 to 6.1 s | 49 |
+| Primary ready first, cut started at a varying moment (4.7 to 8.8 s, as a student typing it would) | 4.7 to 8.8 s | 4 of 4 | 1.1 to 5.4 s | 49 to 50 |
+| Replicas started before the primary, no readiness wait | 4 s | 0 of 4 | never (both replicas had exited) | not measurable |
+
+What this shows: (1) when only the moment of the cut changed, catch-up time varied by a factor of five (1.1 s to 6.1 s), because the backlog is replayed while new writes still arrive; a student comparing with a classmate would see a different "catch-up time" with identical code. (2) Start order alone decided whether any replica existed at all. (3) With a controlled start and timing, the numbers were nearly identical across runs (catch-up spread 0.3 s). Limits: the node program is my own simplified model, not student code; replicas that exit when the primary is not yet reachable is my assumption about a naive implementation; all runs were on one laptop; no students were involved. Planned and not yet done: ask two or three students or a TA what differences they saw in distributed systems labs, and rerun on a second operating system. The remaining unchecked assumptions are listed in Section 2.
+
+**Cut mechanism and its limits:** The runner will cut the link with `docker network disconnect` and `docker network connect` on the target container (here replica1), using the Docker command line that students already have. It needs no proxy, no extra privileges and no change to the application, and it runs on macOS, Windows and Linux with Docker, unlike Pumba, which its documentation says targets Linux only. Limits: it isolates one container from the whole lab network rather than cutting a single pair of services (acceptable here because replicas do not talk to each other; I will check this in the design); timing is only accurate to about 0.3 s (the 10 s cut measured 10.3 s); I have tested it only on macOS Docker Desktop, so Windows and Linux behaviour is unverified. Fallback if a lab needs a per-link cut or added delay: Toxiproxy, which requires pointing the services at the proxy.
+
+**Six-week contribution:** A small runner driven by a YAML lab file, demonstrated on one lab (the three-node database, a ten-second network cut). The runner reads the file, starts the services, waits until each is healthy, cuts the link on schedule, records results, and cleans up. Because six weeks is short, I separate the minimum from the stretch:
+
+- *Minimum (must work):* one lab file for the three-node database; start, wait for health checks, one `network_cut` failure at a scheduled time for a set duration, a results file with the measurements below, and cleanup that removes containers, network and volumes.
+- *Stretch (only if time remains):* repeated-trial mode, a second failure type (stop a container or add delay), a second lab file to prove reuse.
+
+The measurements are values saved during the cut, values the replica missed, catch-up time, and whether all nodes finally agreed. A sketch of the lab file (illustrative; the exact format is decided later). Fields marked `# required` must be present; the others have defaults:
 
 ```yaml
-lab: replicated-kv
-services:
-  primary:  {image: kv-node, role: primary, health: /ready}
+lab: replicated-kv                 # required: lab name, used in the results file
+services:                          # required: at least one service
+  primary:  {image: kv-node, role: primary, health: /ready}   # image and health required
   replica1: {image: kv-node, role: replica, health: /ready}
   replica2: {image: kv-node, role: replica, health: /ready}
-workload: {writes_per_second: 5, total_seconds: 30}
-failure:
-  type: network_cut
-  between: [primary, replica1]
-  start_after_seconds: 10
-  duration_seconds: 10
-measure: [writes_during_cut, missing_on_replica, catch_up_seconds, final_agreement]
-cleanup: {remove_volumes: true}
+failure:                           # required for a lab with a failure
+  type: network_cut                # required: only network_cut in the minimum
+  target: replica1                 # required: service isolated from the lab network
+  start_after_seconds: 10          # required: seconds after the workload starts
+  duration_seconds: 10             # required
+measure: [writes_during_cut, missing_on_replica, catch_up_seconds, final_agreement]  # required
+workload: {writes_per_second: 5, total_seconds: 30}   # optional, default shown
+cleanup: {remove_volumes: true}                       # optional, default true
 ```
 
-**Semester II scope:** Make the YAML format general enough for other labs and other failures (for example, stopping a container or adding delay), support more nodes and workloads, run repeated trials to find which setup details matter, and add instructor-friendly output for comparing runs. Study which controls (readiness, cut timing, versions, container resources, leftover data) are needed for comparable results.
+**Semester II scope:** Make the YAML format general enough for other labs and failures, support more nodes and workloads, add repeated trials to find which setup details (readiness, cut timing, versions, container resources, leftover data) must be controlled, and add instructor-friendly output for comparing runs.
 
 **Exclusions:** This semester: one lab (the replicated database), one failure type (network cut), student laptops with Docker. Not included: other exercises or failures in the prototype, cloud setups, grading, and a user interface.
 
-![Workflow of a student running the lab today versus with the proposed runner. Today: start services by hand, guess readiness, type the cut command, read logs, leftover data remains. Proposed: read YAML lab file, start services, wait for health checks, cut link on schedule, save results file, clean up.](assets/workflow.svg)
+![Workflow of a student running the lab today versus with the proposed runner. Today: start services by hand, guess readiness, type the cut command, read logs, leftover data remains. Proposed: read YAML lab file, start services, wait for health checks, cut link on schedule, save results file, clean up.]](assets/workflow.svg)
 
 Figure 1. Current manual workflow (top) and proposed runner workflow (bottom). The three manual steps that cause inconsistent results (guessing readiness, typing the cut, leftover data) become automatic steps driven by one YAML lab file.
 
@@ -74,24 +91,37 @@ Figure 1. Current manual workflow (top) and proposed runner workflow (bottom). T
 
 | ID | Required behavior and conditions | Acceptance check | Design and test reference |
 |---|---|---|---|
-| F1 | User-visible capability | Concrete check | Add as design develops |
-| C1 | Rule that must remain true | A case that could violate it | Add as design develops |
-| Q1 | Measure, unit, target, workload | Measurement procedure | Mark as target until measured |
+| F1 | Given a valid YAML lab file, the runner starts every listed service and reports it ready only after its health check passes. No fault is injected before all services are ready. | Start the three-node lab with the replicas listed first; the log shows the primary healthy before any replica is started or the cut scheduled. | Add as design develops |
+| F2 | The runner cuts the connection between the primary and the target replica at `start_after_seconds` after the workload starts and restores it after `duration_seconds`. | Run with start 10 s and duration 10 s; the recorded cut start is 10 s (within the Q1 tolerance) and the recorded length is 10 s (within tolerance). | Add as design develops |
+| F3 | The runner writes one results file per run with: values saved during the cut, values missing on the cut-off replica at the end of the cut, catch-up time after reconnect, and whether all nodes finally agree. | The results file exists after the run and every field has a value, or an explicit "not measurable" with a reason (for example, a replica never started). | Add as design develops |
+| F4 | After a run, the runner removes the lab's containers, network and volumes, so the next run starts empty. | After two runs in a row, the second run's first read from every node returns no data from the first run, and no lab containers, networks or volumes remain. | Add as design develops |
+| F5 | The lab (services, failure, measurements, cleanup) is defined only in the YAML file; changing the failure duration or the target service needs no change to runner code. | Change `duration_seconds` from 10 to 5 in the file only; the recorded cut length is about 5 s. | Add as design develops |
+| C1 | After the cut is restored and the workload has stopped, every node that is running must end with the same stored values (no value lost, none applied twice or out of order). | Cut during the workload, reconnect, and compare all three nodes' contents; a violation would be a replica that skips a value written during the cut. | Add as design develops |
+| Q1 | **Comparable results (proposed targets, unmeasured).** Two runs of the same lab file on different laptops are *comparable* if all of these hold: final agreement is the same (true) in both; the recorded cut length is within 10 ± 0.5 s; the cut starts within 1 s of its scheduled time; writes during the cut differ by at most 2; and catch-up time differs by at most 1 s when the cut starts at the same scheduled moment. | Run the lab 10 times on one laptop and 3 times on a second laptop with a different operating system; compute the spread of each quantity and report the share of run pairs that meet all five conditions. Target: at least 90% of pairs. | Add as design develops |
+| Q2 | One command runs the whole lab (start, wait, cut, record, clean up) on a student laptop in under 3 minutes for the 30 s workload (proposed). | Time the command from start to finished results file on a laptop with Docker installed. | Add as design develops |
 
-**Inputs and outputs:** Give an ordinary example and an unsuccessful example.
+**Why these thresholds.** They are proposals, set from my 12-run experiment (Section 1): with a controlled start and the same cut moment, catch-up time varied by 0.3 s and values missing by 0 to 1, while changing the cut moment alone moved catch-up time by about 5 s. The tolerances in Q1 are therefore tight enough to detect an uncontrolled cut moment but loose enough to allow normal timing noise. They will be revised after more runs; until then they are not results.
 
-**Assumptions:** Conditions you rely on and how to check them.
+**Inputs and outputs:**
 
-**Constraints:** Limits on time, tools, data, and resources.
+- *Ordinary example.* Input: `lab.yaml` for the replicated database (start 10 s, duration 10 s, 5 writes per second for 30 s). Output: a results file such as `writes_during_cut: 49`, `missing_on_replica: 49`, `catch_up_seconds: 5.9`, `final_agreement: true`, plus the lab name, start and end times and tool versions (values are from my experiment, not from the final tool).
+- *Unsuccessful example.* Input: the same file, but the replica service fails to become healthy within the readiness timeout. Output: no failure is injected; the run stops with the error "replica1 not ready after 60 s", the results file records `final_agreement: not measurable` with that reason, and cleanup still runs. A second unsuccessful input is a file missing a required field (for example `duration_seconds`); the runner rejects it before starting anything and names the missing field.
+
+**Assumptions:** (A1) Students have Docker installed and can run it on macOS, Windows or Linux; check by running the setup on one laptop of each type (macOS checked, others not). (A2) `docker network disconnect/connect` behaves the same on the three systems; check with the Q1 cross-laptop runs. (A3) Instructors want one expected result per exercise; check by asking a TA or instructor (not yet done). (A4) Differences in setup change what students see; supported by my experiment on one machine, still to be checked with students (not yet done). (A5) Replicas do not need to talk to each other in this lab, so isolating one container from the network equals cutting the primary-to-replica link; check in Assignment 3's design.
+
+**Constraints:** One student, about six weeks for the prototype, free tools only (Docker, Docker Compose, a scripting language), a normal laptop with 8 GB of memory, one lab and one failure type in the prototype, no cloud, no grading and no user interface.
 
 ## 3 Alternatives and selected solution
 
 | Approach and source | Useful behavior | Limitation | Evidence or assumption |
 |---|---|---|---|
-| Simple baseline | Replace | Replace | Replace |
-| Candidate alternative | Replace | Replace | Replace |
+| 1. Manual setup (simple baseline): student starts each container and types the cut command | Needs no extra tools; full control | Readiness guessed, cut moment depends on typing, leftovers stay; fails F1, F2, F4, Q1 | My experiment: varying the cut moment changed catch-up time 1.1 to 6.1 s; starting replicas first left none running |
+| 2. Shared Docker Compose file ([Docker docs](https://docs.docker.com/compose/intro/compose-application-model/)) | Same services and settings for every student; one command to start | No readiness wait without health checks; named volumes survive `down`; no scheduled cut or results file | Docker documentation (startup order, `compose down`); my two-service test |
+| 3. Compose plus Toxiproxy ([Toxiproxy](https://github.com/Shopify/toxiproxy)) | Cuts or delays a connection through an HTTP API; works on any operating system Docker runs on | Services must be pointed at the proxy, changing the lab; still no readiness, results or cleanup | Project documentation; not yet tried |
+| 4. Compose plus Pumba ([Pumba](https://github.com/alexei-led/pumba)) | Stops containers, adds delay and loss | Documentation says it targets Linux, not Windows; no readiness, results or cleanup | Project documentation; not tried |
+| 5. YAML-driven runner using Compose and `docker network disconnect` (candidate) | One file defines the lab; runner covers readiness, scheduled cut, results and cleanup (F1 to F5); no proxy or extra privileges | More code to build and test; cuts a whole container, not one link; timing accurate to about 0.3 s | My experiment used this cut mechanism on macOS; Windows and Linux untested |
 
-**Choice and reason:** Connect your choice to requirements and constraints.
+**Choice and reason (draft, final in Assignment 3):** Approach 5, because it is the only one that can meet all of F1 to F5 and Q1 with free tools on any operating system Docker supports, and because the YAML file gives the reuse across labs that the platform needs. It carries more build effort than approaches 2 to 4, which is why the minimum scope is limited to one lab and one failure type. Approach 1 is kept as the baseline to compare against, and approach 3 as the fallback if a per-link cut is needed.
 
 ### Decision 1
 
@@ -234,17 +264,24 @@ ALGORITHM NAME(inputs)
 
 | Feedback source and date | Feedback or issue | Response and revised section | Status and remaining action |
 |---|---|---|---|
-| Replace | Replace | Explain the change and link its location | Addressed, partial, deferred, or not adopted; give reason and next step where needed |
+| Tanvir Islam, on Assignment 1 | Central claim (setup differences change results) is not supported; Labtainers is about security labs and NSF shows only funding; own test showed only that Compose does not wait for readiness. | Ran the lab 12 times varying start order and cut moment; results in a table with limits ([Section 1 Evidence](#1-problem-research-and-scope), [results.csv](evidence/experiment/results.csv)). Labtainers and NSF are now described as general or funding evidence only. | Partial: shown on one laptop with my own code. Still to do: ask students or a TA, run on a second operating system. |
+| Tanvir Islam | Ask a few students or a TA about their experience. | Added as assumptions A3 and A4 with the check named ([Section 2](#2-requirements-and-system-specification)). | Deferred: not done yet. |
+| Tanvir Islam | Define "comparable results" (for example catch-up within X seconds). | Requirement Q1 with five measurable conditions and a 90% target; thresholds explained from the experiment ([Section 2](#2-requirements-and-system-specification)). | Addressed as proposed targets; revise after more runs. |
+| Tanvir Islam | Name the cut mechanism and its limits across operating systems. | Chose `docker network disconnect/connect`; limits and the Toxiproxy fallback stated ([Section 1](#1-problem-research-and-scope), approach 5 in [Section 3](#3-alternatives-and-selected-solution)). | Addressed; Windows and Linux still untested. |
+| Tanvir Islam | Scope of a general YAML runner plus a working first lab is large; say what is minimum and which YAML fields are required. | Minimum and stretch lists, and required fields marked in the YAML sketch ([Section 1](#1-problem-research-and-scope)). | Addressed. |
 
 ### Revision history
 
 | Revision date | Change to my design | Reason and evidence |
 |---|---|---|
 |  | First draft of Section 1; scope generalized from a single lab to a YAML-driven runner | Make the platform reusable for other labs; see Section 1 |
+|  | Added Sections 2 and 3 (draft); added experiment evidence, cut mechanism, minimum scope and required YAML fields to Section 1 | Assignment 2 and Tanvir Islam's feedback; see the feedback table above |
 
 | Open question | Why it matters | Next action |
 |---|---|---|
-| Which setup details (readiness, cut timing and length, versions, container resources, leftover data) must be controlled for comparable results? | Too little control leaves results different; too much makes the tool complicated. | Define measurable results in Assignment 2; later run the lab repeatedly, changing one detail at a time. |
+| Which setup details (readiness, cut timing and length, versions, container resources, leftover data) must be controlled for comparable results? | Too little control leaves results different; too much makes the tool complicated. | Q1 now defines comparable; vary one detail at a time (cut moment already shown to matter; test resources and versions next). |
+| Do real students see these differences? | My evidence is from my own model on one laptop. | Ask two or three students or a TA before Assignment 3. |
+| Does `docker network disconnect` behave the same on Windows and Linux? | It decides whether approach 5 works for every student. | Run the experiment folder on a second operating system. |
 
 **Assistance and reuse:** Attribute sources, code, data, diagrams, and assistance under course policy.
 
@@ -260,6 +297,9 @@ ALGORITHM NAME(inputs)
 ### Supporting media and evidence
 
 - [Workflow figure](assets/workflow.svg): current versus proposed lab workflow (Figure 1).
+- [node.py](evidence/experiment/node.py): small replicated log used as the test lab (my own code).
+- [run_trials.py](evidence/experiment/run_trials.py): script that ran the 12 trials with `docker network disconnect/connect`.
+- [results.csv](evidence/experiment/results.csv) and [run.log](evidence/experiment/run.log): raw output of the 12 runs.
 
 ### Final document check
 
