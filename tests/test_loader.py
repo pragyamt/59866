@@ -76,6 +76,20 @@ class ResultCheckTests(unittest.TestCase):
         runner.check_result(res, lab)
         self.assertEqual(res["status"], "ok")
 
+class DecreasingCountTests(unittest.TestCase):
+    def test_monotonic_samples_pass(self):
+        self.assertEqual(runner.decreasing([(1, "a", 1), (2, "a", 5), (3, "a", 5), (1, "b", 0)]), [])
+
+    def test_decrease_is_reported_per_service(self):
+        self.assertEqual(runner.decreasing([(1, "a", 5), (2, "a", 3), (1, "b", 2), (2, "b", 2)]), ["a"])
+
+    def test_failed_reads_are_ignored_and_order_is_by_time(self):
+        self.assertEqual(runner.decreasing([(3, "a", 9), (1, "a", 4), (2, "a", None)]), [])
+
+    def test_decrease_makes_run_invalid(self):
+        r = runner.validity_reasons(10.1, 20.2, 10, 10, {"a": 0}, False, ["a"])
+        self.assertEqual(r, ["applied_decreased"])
+
 
 if __name__ == "__main__":
     unittest.main()

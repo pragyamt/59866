@@ -328,13 +328,28 @@ def _self_hash():
         return hashlib.sha256(fh.read()).hexdigest()[:8]
 
 
-def validity_reasons(cut_start, cut_end, scheduled, duration, initial_applied, restore_skipped=False):
+def decreasing(samples):
+    """Section 6 rule on Sample: a service's applied count never decreases. samples = [(t_s, service, applied)].
+    Returns the sorted names of services whose count went down between two successful reads."""
+    last, bad = {}, set()
+    for _, svc, val in sorted(samples, key=lambda x: x[0]):
+        if val is None:
+            continue
+        if svc in last and val < last[svc]:
+            bad.add(svc)
+        last[svc] = val
+    return sorted(bad)
+
+
+def validity_reasons(cut_start, cut_end, scheduled, duration, initial_applied, restore_skipped=False, decreased=()):
     """Validity rule V1 (Section 2): the per-run conditions of Q1 plus a clean start and a restored cut."""
     reasons = []
     if restore_skipped or cut_end is None:
         reasons.append("cut_not_restored")
     if any(v != 0 for v in initial_applied.values()):
         reasons.append("not_clean_start")
+    if decreased:
+        reasons.append("applied_decreased")
     if abs(cut_start - scheduled) > START_TOL or (cut_end is not None and abs(cut_end - cut_start - duration) > LEN_TOL):
         reasons.append("timing_out_of_tolerance")
     return reasons
@@ -361,7 +376,7 @@ def run_lab(lab_path, results_dir, hooks=None):
            "cut_scheduled_s": lab["failure"]["start_after_seconds"], "cut_start_s": None, "cut_end_s": None,
            "writes_total": None, "writes_unconfirmed": None, "writes_during_cut": None, "missing_on_replica": None,
            "catch_up_seconds": None, "catch_up_to_current_seconds": None, "initial_applied": None, "final_applied": None,
-           "final_agreement": None, "valid": None, "invalid_reasons": [],
+           "final_agreement": None, "sample_count": None, "applied_decreased": None, "valid": None, "invalid_reasons": [],
            "test_hooks": sorted(k for k, v in hooks.items() if v), "tool_versions": None, "notes": []}
     lock = os.path.join(lab["_labdir"], ".runner.lock")
     marker = os.path.join(lab["_labdir"], f".runner-owned-{project}")
@@ -413,6 +428,7 @@ def run_lab(lab_path, results_dir, hooks=None):
             raise Fail("not_ready", reason)
         log(f"all services healthy after {time.monotonic() - t_up:.1f} s")
         res["status"] = "running"
+        samples = []   # (seconds since start, service, applied) for the Section 6 Sample record
         res["initial_applied"] = {n: node.applied(n) for n in lab["services"]}
         log(f"initial applied counts (expect all 0): {res['initial_applied']}")
         if any(v != 0 for v in res["initial_applied"].values()):
@@ -432,6 +448,7 @@ def run_lab(lab_path, results_dir, hooks=None):
         wait_until(t0 + res["cut_start_s"] + f["duration_seconds"])
         p_seq = node.applied(lab["_primary"])
         t_seq = node.applied(target)
+        samples += [(time.monotonic() - t0, lab["_primary"], p_seq), (time.monotonic() - t0, target, t_seq)]
         ok = False
         skip = bool(hooks.get("skip_restore"))
         if skip:
@@ -456,6 +473,7 @@ def run_lab(lab_path, results_dir, hooks=None):
         while time.monotonic() < deadline:
             a, b = node.applied(target), node.applied(lab["_primary"])
             now = time.monotonic()
+            samples += [(now - t0, target, a), (now - t0, lab["_primary"], b)]
             if a is not None and p_seq is not None and res["catch_up_seconds"] is None and a >= p_seq:
                 res["catch_up_seconds"] = round(now - t_conn, 2)
                 log(f"{target} caught up to {p_seq} after {res['catch_up_seconds']} s")
@@ -471,6 +489,9 @@ def run_lab(lab_path, results_dir, hooks=None):
         time.sleep(1)
         final = {n: node.applied(n) for n in lab["services"]}
         res["final_applied"] = final
+        samples += [(time.monotonic() - t0, n, v) for n, v in final.items()]
+        res["sample_count"] = sum(1 for x in samples if x[2] is not None)
+        res["applied_decreased"] = decreasing(samples)
         res["final_agreement"] = None not in final.values() and len(set(final.values())) == 1
         acked = [x for x in wl.records if x["acked_s"] is not None]
         res["writes_total"] = len(acked)
@@ -479,7 +500,7 @@ def run_lab(lab_path, results_dir, hooks=None):
         end = res["cut_end_s"] if res["cut_end_s"] is not None else float("inf")
         res["writes_during_cut"] = sum(1 for x in acked if res["cut_start_s"] <= x["acked_s"] <= end)
         reasons = validity_reasons(res["cut_start_s"], res["cut_end_s"], f["start_after_seconds"], f["duration_seconds"],
-                                   res["initial_applied"], skip)
+                                   res["initial_applied"], skip, res["applied_decreased"])
         res["invalid_reasons"] = reasons
         res["status"] = "invalid" if reasons else "ok"
     except Fail as e:

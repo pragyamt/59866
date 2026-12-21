@@ -33,7 +33,7 @@ The results file is `results/replicated-kv-<run_id>.json` (fields in DESIGN.md S
 5 cut or restore command failed, 6 another run in progress or the project name is not owned by this runner,
 7 results folder not writable, 8 the run finished but is not valid, 130 interrupted.
 
-A run is *valid* only if the cut starts within 1 s of schedule, lasts the requested length +- 0.5 s, is restored, and every node starts empty; otherwise `status` is `invalid`, `valid` is false and `invalid_reasons` says why (`timing_out_of_tolerance`, `cut_not_restored`, `not_clean_start`). The results file records `valid` for every run.
+A run is *valid* only if the cut starts within 1 s of schedule, lasts the requested length +- 0.5 s, is restored, and every node starts empty; otherwise `status` is `invalid`, `valid` is false and `invalid_reasons` says why (`timing_out_of_tolerance`, `cut_not_restored`, `not_clean_start`, `applied_decreased`). The results file records `valid` for every run.
 
 To change the failure, edit only `labs/replicated-kv/lab.yaml` (for example `duration_seconds: 5`).
 
@@ -73,4 +73,4 @@ The hand-operated baseline (3 to 5 runs typed by a person) is described in `evid
 | Docker, Compose (`up --wait`, health checks, `down -v`), `docker network disconnect/connect`, PyYAML | Reused |
 | `labs/replicated-kv/node.py`: the key-value service the lab runs | Simulated (my own simplified replicated log, not student code) |
 | Hand-operated baseline (procedure and empty table ready, not run); Windows and Linux runs, student use, repeated-trial mode, second failure type, second lab | Incomplete or deferred |
-| Hosted CI run | Blocked: this folder is not a Git repository yet; the workflow file is written but has not run (see DESIGN.md Section 9) |
+| Hosted CI run | Ran once on Linux for the Assignment 5 revision: 19 of 20 checks passed (see DESIGN.md Sections 9 and 10, F-2) |
