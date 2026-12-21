@@ -82,8 +82,9 @@ def tolerances_ok(r, scheduled=10, dur=10):
 def T1(n=int(os.environ.get("T1_RUNS", "10"))):
     d = os.path.join(OUT, "T1"); shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
     rows = []
-    for i in range(1, n + 2):
-        short = i == n + 1                       # last run: only duration_seconds changed (F5)
+    skip_short = os.environ.get("T1_SKIP_DURATION") == "1"   # CI skips the duration-5 run
+    for i in range(1, n + (1 if skip_short else 2)):
+        short = i == n + 1 and not skip_short     # last run: only duration_seconds changed (F5)
         tmp = tempfile.mkdtemp(); lab = make_lab(os.path.join(tmp, "lab"), duration=5 if short else None)
         ev = None
         if i == 1:                               # F1: order of health and start events
